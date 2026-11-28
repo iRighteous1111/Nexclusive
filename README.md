@@ -3,6 +3,6 @@
 - disable titles
 - estimated item value
 - lag announce
-- leap menu features
+- leap menu highlight
 - lever helper
 - ss aim helper
