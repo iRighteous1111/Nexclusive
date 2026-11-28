@@ -6,7 +6,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     kotlin("jvm") version "2.4.21"
-    id("net.fabricmc.fabric-loom") version "1.16.2"
+    id("net.fabricmc.fabric-loom") version "1.19.1"
     id("maven-publish")
     id ("org.jetbrains.kotlin.plugin.serialization") version "2.4.21"
 }
