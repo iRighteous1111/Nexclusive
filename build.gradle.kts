@@ -34,8 +34,15 @@ repositories {
             includeGroup("gg.essential")
         }
     }
-    maven("https://jitpack.io") {
-        name = "JitPack"
+    ivy {
+        name = "NoammAddons GitHub Releases"
+        url = uri("https://github.com/Noamm9/NoammAddons/releases/download")
+        patternLayout {
+            artifact("[revision]/[module]-[revision]-[classifier].[ext]")
+        }
+        metadataSources {
+            artifact()
+        }
         content {
             includeGroup("com.github.Noamm9")
         }
@@ -51,7 +58,7 @@ dependencies {
 
     runtimeOnly("me.djtheredstoner:DevAuth-fabric:1.2.2")
 
-    implementation("com.github.Noamm9:NoammAddons:${project.property("noammaddons_version")}:${project.property("noammaddons_type")}") {
+    implementation("com.github.Noamm9:NoammAddons:${project.property("noammaddons_version")}:${project.property("minecraft_version")}-${project.property("noammaddons_type")}") {
         isTransitive = false
     }
 }

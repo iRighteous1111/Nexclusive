@@ -17,6 +17,9 @@ import kotlin.math.abs
 object SimonSaysBridge {
     val deviceCenter = Vec3(110.5, 121.5, 93.5)
     private val buttonCheckPos = BlockPos(110, 120, 93)
+    const val GRID_X = 110
+    val GRID_Y = 120 .. 123
+    val GRID_Z = 92 .. 95
 
     private val solutionField by lazy {
         runCatching {
@@ -102,15 +105,35 @@ object SimonSaysBridge {
         }.getOrNull()
     }
 
+    private fun getButtonPos(entry: Any): BlockPos? {
+        return runCatching {
+            if (buttonFieldCache == null) {
+                buttonFieldCache = entry.javaClass.getDeclaredField("button").apply { isAccessible = true }
+            }
+            buttonFieldCache?.get(entry) as? BlockPos
+        }.getOrNull()
+    }
+
+    fun buttonBit(x: Int, y: Int, z: Int): Int {
+        if (x != GRID_X || y !in GRID_Y || z !in GRID_Z) return 0
+        return 1 shl (((y - 120) shl 2) or (z - 92))
+    }
+
+    fun getSolutionButtonMask(): Int {
+        val list = getSolutionList() ?: return 0
+        var mask = 0
+        for (entry in list) {
+            if (entry == null) continue
+            val pos = getButtonPos(entry) ?: continue
+            mask = mask or buttonBit(pos.x, pos.y, pos.z)
+        }
+        return mask
+    }
+
     fun getValidButton(): BlockPos? {
         if (! isDeviceInClickingPhase()) return null
         val first = getValidSSButton() ?: return null
-        val pos = runCatching {
-            if (buttonFieldCache == null) {
-                buttonFieldCache = first.javaClass.getDeclaredField("button").apply { isAccessible = true }
-            }
-            buttonFieldCache?.get(first) as? BlockPos
-        }.getOrNull() ?: return null
+        val pos = getButtonPos(first) ?: return null
 
         if (WorldUtils.getBlockAt(pos) != Blocks.STONE_BUTTON) return null
         return pos

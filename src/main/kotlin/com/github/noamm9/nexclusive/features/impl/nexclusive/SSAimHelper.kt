@@ -4,11 +4,13 @@ import com.github.noamm9.config.types.ColorSetting
 import com.github.noamm9.config.types.DropdownSetting
 import com.github.noamm9.config.types.SliderSetting
 import com.github.noamm9.config.types.ToggleSetting
+import com.github.noamm9.event.impl.BlockChangeEvent
 import com.github.noamm9.event.impl.MouseClickEvent
 import com.github.noamm9.event.impl.PlayerInteractEvent
 import com.github.noamm9.event.impl.RenderOverlayEvent
 import com.github.noamm9.event.impl.RenderWorldEvent
 import com.github.noamm9.event.impl.WorldChangeEvent
+import com.github.noamm9.event.priority.EventPriority
 import com.github.noamm9.features.Feature
 import com.github.noamm9.features.impl.floor7.devices.SimonSays
 import com.github.noamm9.nexclusive.features.impl.nexclusive.ss.*
@@ -17,7 +19,11 @@ import com.github.noamm9.nexclusive.utils.SimonSaysBridge
 import com.github.noamm9.nexclusive.utils.render.CircleRenderer
 import com.github.noamm9.nexclusive.utils.render.CircleRenderer.drawAimCircle
 import com.github.noamm9.utils.equalsOneOf
+import com.github.noamm9.utils.location.LocationUtils
 import com.mojang.blaze3d.platform.InputConstants
+import net.minecraft.core.BlockPos
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.BlockState
 import java.awt.Color
 
 object SSAimHelper: Feature(
@@ -47,6 +53,17 @@ object SSAimHelper: Feature(
     val dontAssistFirstClick by ToggleSetting("Dont assist first click", false)
     val aimingOffset by SliderSetting("Aiming Offset", 100, 20, 100, 5, "%")
 
+    private val onlyCorrectButtons by ToggleSetting("Only Correct Buttons", false)
+        .withDescription("Only renders the correct Simon Says buttons and hides all other buttons on the board.")
+        .section("Buttons")
+    private val hideWrongHitboxes by ToggleSetting("Hide Wrong Hitboxes", false)
+        .withDescription("Also hides the hitboxes of wrong and unused Simon Says buttons.")
+        .showIf { onlyCorrectButtons.value }
+
+    @Volatile private var hideButtonsActive = false
+    @Volatile private var hideHitboxesActive = false
+    @Volatile private var visibleButtonMask = 0
+
     private val modes: Array<SSMode> = arrayOf(ClassicMode, ThresholdMode, StopMovementMode, RedirectMode)
     private val currentMode get() = modes.getOrNull(mode.value)
 
@@ -55,6 +72,23 @@ object SSAimHelper: Feature(
     private var lastFrameTime = 0L
 
     val isThresholdLocking get() = ThresholdMode.isLocking
+
+    @JvmStatic
+    fun getButtonRenderState(x: Int, y: Int, z: Int, original: BlockState): BlockState {
+        if (! hideButtonsActive) return original
+        if (original.block != Blocks.STONE_BUTTON) return original
+        val bit = SimonSaysBridge.buttonBit(x, y, z)
+        if (bit == 0) return original
+        return if ((visibleButtonMask and bit) != 0) original else Blocks.AIR.defaultBlockState()
+    }
+
+    @JvmStatic
+    fun shouldHideButtonHitbox(pos: BlockPos): Boolean {
+        if (! hideHitboxesActive) return false
+        val bit = SimonSaysBridge.buttonBit(pos.x, pos.y, pos.z)
+        if (bit == 0) return false
+        return (visibleButtonMask and bit) == 0
+    }
 
     fun shouldSuppressMouseInput(dx: Double, dy: Double): Boolean {
         if (! enabled || mc.gui.screen() != null || ! SimonSays.enabled || ! SimonSaysBridge.isAtSSDevice() || ! SimonSaysBridge.isDeviceInClickingPhase()) {
@@ -76,12 +110,32 @@ object SSAimHelper: Feature(
     }
 
     override fun init() {
-        register<WorldChangeEvent> { resetAimState() }
+        onlyCorrectButtons.onChange { updateButtonVisibility() }
+        hideWrongHitboxes.onChange { updateButtonVisibility() }
+
+        register<WorldChangeEvent> {
+            resetAimState()
+            updateButtonVisibility()
+        }
+
+        register<BlockChangeEvent>(EventPriority.LOW) {
+            if (LocationUtils.F7Phase != 3) return@register
+            if (event.pos.x !in 110 .. 111 || event.pos.y !in SimonSaysBridge.GRID_Y || event.pos.z !in SimonSaysBridge.GRID_Z) return@register
+            updateButtonVisibility()
+        }
 
         register<PlayerInteractEvent.RIGHT_CLICK.BLOCK> {
             if (! SimonSays.enabled || ! SimonSaysBridge.isAtSSDevice()) return@register
             val current = SimonSaysBridge.getValidButton() ?: return@register
             if (event.pos == current) onTargetClicked()
+        }
+
+        register<PlayerInteractEvent.RIGHT_CLICK.BLOCK>(EventPriority.LOW) {
+            if (LocationUtils.F7Phase == 3) updateButtonVisibility()
+        }
+
+        register<PlayerInteractEvent.LEFT_CLICK.BLOCK>(EventPriority.LOW) {
+            if (LocationUtils.F7Phase == 3) updateButtonVisibility()
         }
 
         register<MouseClickEvent> {
@@ -99,6 +153,7 @@ object SSAimHelper: Feature(
         }
 
         register<RenderWorldEvent> {
+            updateButtonVisibility()
             if (mc.gui.screen() != null || ! SimonSays.enabled || ! SimonSaysBridge.isAtSSDevice()) return@register
             if (! SimonSaysBridge.isDeviceInClickingPhase()) return@register resetAimState()
 
@@ -144,9 +199,34 @@ object SSAimHelper: Feature(
         }
     }
 
+    override fun onEnable() {
+        super.onEnable()
+        updateButtonVisibility()
+    }
+
     override fun onDisable() {
         super.onDisable()
         resetAimState()
+        updateButtonVisibility()
+    }
+
+    private fun updateButtonVisibility() {
+        val nextHideButtons = enabled && onlyCorrectButtons.value && SimonSays.enabled && LocationUtils.F7Phase == 3
+        val nextHideHitboxes = nextHideButtons && hideWrongHitboxes.value
+        val nextMask = if (nextHideButtons) SimonSaysBridge.getSolutionButtonMask() else 0
+
+        val renderChanged = nextHideButtons != hideButtonsActive || nextMask != visibleButtonMask
+        hideButtonsActive = nextHideButtons
+        hideHitboxesActive = nextHideHitboxes
+        visibleButtonMask = nextMask
+
+        if (renderChanged) invalidateSSButtons()
+    }
+
+    @Suppress("UNNECESSARY_SAFE_CALL")
+    private fun invalidateSSButtons() {
+        if (mc.level == null) return
+        mc.levelExtractor?.setBlocksDirty(110, 120, 92, 110, 123, 95)
     }
 
     private fun onTargetClicked() {

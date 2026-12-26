@@ -7,10 +7,12 @@
     "MixinCategoryType"
   ],
   "client": [
-    "MixinClickGuiScreen",
+    "MixinButtonBlock",
     "MixinHud",
     "MixinHudElement",
     "MixinMouseHandler",
+    "MixinRenderSectionRegion",
+    "MixinSodiumLevelSlice",
     "MixinWidgetFactory"
   ],
   "injectors": {
