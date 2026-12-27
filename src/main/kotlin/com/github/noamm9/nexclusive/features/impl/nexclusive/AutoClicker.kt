@@ -1,6 +1,7 @@
 package com.github.noamm9.nexclusive.features.impl.nexclusive
 
 import com.github.noamm9.commands.CommandBuilder
+import com.github.noamm9.commands.NaCommand
 import com.github.noamm9.compat.isKeyDown
 import com.github.noamm9.config.ConfigManager
 import com.github.noamm9.config.types.KeybindSetting
@@ -144,13 +145,17 @@ object AutoClicker : Feature(
     }
 
     override fun CommandBuilder.command() {
-        setName("autoclicker", "ac")
-        description("Manage the Auto Clicker whitelist")
-        for (action in WhitelistAction.entries) {
-            literal(action.name.lowercase()) {
-                argument("button", StringArgumentType.word()) {
-                    suggests { listOf("left", "right") }
-                    runs { context -> updateWhitelist(context, action) }
+        setName(*NaCommand.names)
+        for (alias in listOf("autoclicker", "ac")) {
+            literal(alias) {
+                if (alias == "autoclicker") description("Manage the Auto Clicker whitelist")
+                for (action in WhitelistAction.entries) {
+                    literal(action.name.lowercase()) {
+                        argument("button", StringArgumentType.word()) {
+                            suggests { listOf("left", "right") }
+                            runs { context -> updateWhitelist(context, action) }
+                        }
+                    }
                 }
             }
         }
