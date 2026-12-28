@@ -11,6 +11,7 @@ import com.github.noamm9.utils.items.ItemUtils.skyblockId
 import com.github.noamm9.utils.uppercaseFirst
 import kotlinx.serialization.json.*
 import net.minecraft.world.item.ItemStack
+import java.lang.reflect.Method
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -37,8 +38,40 @@ object ItemValueData {
     val gemstoneSlotCosts = ConcurrentHashMap<String, Map<String, List<CostEntry>>>()
     val reforgeStones = ConcurrentHashMap<String, ReforgeStone>()
     val enchantNames = ConcurrentHashMap<String, Pair<String, Boolean>>()
+    private val npcSellPrices = ConcurrentHashMap<String, Long>()
     private val coflPrices = ConcurrentHashMap<String, CachedPrice>()
     private val coflFetching = ConcurrentHashMap.newKeySet<String>()
+
+    private val getNpcSellPriceMethod by lazy {
+        runCatching { NetworkLoop::class.java.getMethod("getNpcSellPrice", String::class.java) }.getOrNull()
+    }
+    private val getLowestBinMethod by lazy {
+        runCatching { NetworkLoop::class.java.getMethod("getLowestBin", String::class.java) }.getOrNull()
+    }
+    private val getBazaarPriceMethod by lazy {
+        runCatching { NetworkLoop::class.java.getMethod("getBazaarPrice", String::class.java) }.getOrNull()
+    }
+    @Volatile private var bazaarSellMethod: Method? = null
+    @Volatile private var bazaarBuyMethod: Method? = null
+
+    private fun invokeNetworkLong(method: Method?, id: String): Long? =
+        (runCatching { method?.invoke(NetworkLoop, id) }.getOrNull() as? Number)?.toLong()
+
+    private fun getNetworkNpcSellPrice(id: String): Long? =
+        invokeNetworkLong(getNpcSellPriceMethod, id) ?: npcSellPrices[id]
+
+    private fun getNetworkLowestBin(id: String): Long? =
+        invokeNetworkLong(getLowestBinMethod, id)
+
+    private fun getNetworkBazaarPrice(id: String, sell: Boolean): Long? {
+        val obj = runCatching { getBazaarPriceMethod?.invoke(NetworkLoop, id) }.getOrNull() ?: return null
+        val getter = if (sell) {
+            bazaarSellMethod ?: runCatching { obj.javaClass.getMethod("getSell") }.getOrNull()?.also { bazaarSellMethod = it }
+        } else {
+            bazaarBuyMethod ?: runCatching { obj.javaClass.getMethod("getBuy") }.getOrNull()?.also { bazaarBuyMethod = it }
+        } ?: return null
+        return (runCatching { getter.invoke(obj) }.getOrNull() as? Number)?.toLong()?.takeIf { it > 0L }
+    }
 
     private val loading = AtomicBoolean(false)
     private val loadLatch = CountDownLatch(1)
@@ -133,19 +166,19 @@ object ItemValueData {
             }
         }
         return when (priceSource) {
-            0 -> NetworkLoop.getBazaarPrice(id)?.sell?.takeIf { it > 0 } ?: NetworkLoop.getLowestBin(id) ?: NetworkLoop.getNpcSellPrice(id) ?: 0L
-            1 -> NetworkLoop.getBazaarPrice(id)?.buy?.takeIf { it > 0 } ?: NetworkLoop.getLowestBin(id) ?: NetworkLoop.getNpcSellPrice(id) ?: 0L
-            else -> NetworkLoop.getNpcSellPrice(id) ?: 0L
+            0 -> getNetworkBazaarPrice(id, sell = true) ?: getNetworkLowestBin(id) ?: getNetworkNpcSellPrice(id) ?: 0L
+            1 -> getNetworkBazaarPrice(id, sell = false) ?: getNetworkLowestBin(id) ?: getNetworkNpcSellPrice(id) ?: 0L
+            else -> getNetworkNpcSellPrice(id) ?: 0L
         }
     }
 
     fun getRunePrice(runeKey: String, level: Int, priceSource: Int = EstimatedItemValue.priceSource.value, sync: Boolean = false): Long {
         if (level <= 0) return 0L
-        if (priceSource == 2) return NetworkLoop.getNpcSellPrice("RUNE") ?: 0L
+        if (priceSource == 2) return getNetworkNpcSellPrice("RUNE") ?: 0L
 
         val upper = runeKey.uppercase()
-        NetworkLoop.getLowestBin("RUNE-$upper-$level")?.takeIf { it > 0L }?.let { return it }
-        NetworkLoop.getLowestBin("RUNE-${upper}_2-$level")?.takeIf { it > 0L }?.let { return it }
+        getNetworkLowestBin("RUNE-$upper-$level")?.takeIf { it > 0L }?.let { return it }
+        getNetworkLowestBin("RUNE-${upper}_2-$level")?.takeIf { it > 0L }?.let { return it }
 
         if (upper.isEmpty() || ! upper.all { it.isLetterOrDigit() || it == '_' }) return 0L
         return getCoflPrice("rune:$upper:$level", sync) { fetchCoflRunePrice(upper) } ?: 0L
@@ -261,6 +294,10 @@ object ItemValueData {
             val id = obj["id"]?.jsonPrimitive?.content?.replace(':', '-') ?: continue
             val name = obj["name"]?.jsonPrimitive?.content ?: continue
             itemNames[id] = "${getRarityColorCode(obj["tier"]?.jsonPrimitive?.content)}$name"
+
+            obj["npc_sell_price"]?.jsonPrimitive?.doubleOrNull?.toLong()?.takeIf { it > 0L }?.let {
+                npcSellPrices[id] = it
+            }
 
             obj["upgrade_costs"]?.jsonArray?.let { tiersArr ->
                 upgradeCosts[id] = tiersArr.map { parseCostArray(it.jsonArray) }
